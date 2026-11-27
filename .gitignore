@@ -1,0 +1,12 @@
+bin/
+obj/
+Cikti/
+publish/
+*.user
+*.suo
+.vs/
+.vscode/
+*.exe
+*.pdb
+settings.json
+*.log

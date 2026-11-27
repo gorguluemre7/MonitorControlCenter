@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>MonitorControlCenter</AssemblyName>
+    <Product>Monitor Control Center</Product>
+    <AssemblyTitle>Monitor Control Center</AssemblyTitle>
+    <Company>Monitor Control Center</Company>
+    <Description>DDC/CI monitor control for any brand</Description>
+    <RootNamespace>MonitorKontrol</RootNamespace>
+    <NoWarn>$(NoWarn);WPF0001</NoWarn>
+    <Version>2.1.0</Version>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\app.ico" />
+    <Resource Include="Assets\app-256.png" />
+  </ItemGroup>
+
+</Project>

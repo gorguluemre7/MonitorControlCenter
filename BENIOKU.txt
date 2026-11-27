@@ -1,0 +1,126 @@
+MONITOR CONTROL CENTER
+======================
+
+Her marka harici monitörü DDC/CI üzerinden Windows'tan kontrol eden ücretsiz, açık kaynak program.
+Monitörün tuşlarıyla uğraşmadan parlaklık, kontrast, ses, renk, giriş kaynağı gibi ayarları değiştirir;
+monitörleri açıp kapatır, pencereleri düzenler, saate ve uygulamaya göre otomatik ayar yapar.
+
+
+GEREKSİNİMLER
+-------------
+- Windows 10 veya Windows 11 (64 bit)
+- DDC/CI destekleyen harici monitör (günümüzdeki monitörlerin neredeyse tamamı destekler)
+- Monitörün kendi menüsünde "DDC/CI" seçeneğinin AÇIK olması
+- Kurulum, .NET veya başka bir program GEREKMEZ.
+
+Not: Dizüstü bilgisayarın kendi ekranı DDC/CI desteklemediği için listede görünmez.
+Monitörler HDMI, DisplayPort veya USB-C ile bağlanabilir. Bazı USB dock / adaptörler DDC/CI
+sinyalini iletmez; monitör görünmezse doğrudan ekran kartına bağlamayı deneyin.
+
+
+KURULUM
+-------
+1. GitHub sayfasındaki "Releases" bölümünden en son "MonitorControlCenter.exe" dosyasını indirin.
+2. Dosyayı istediğiniz bir klasöre koyun (ör. Belgeler\Monitor Control Center) ve çift tıklayın.
+   Program tek dosyadır, kurulum yapmaz.
+3. Windows "Windows kişisel bilgisayarınızı korudu" uyarısı gösterirse: "Ek bilgi" > "Yine de çalıştır".
+   (Program dijital olarak imzalanmadığı için bu uyarı çıkar; kaynak kodu bu sayfada açıktır.)
+4. Program açılınca bağlı monitörleri kendisi bulur. Hiçbir ayar yapmanız gerekmez.
+
+Windows açılışında otomatik başlaması için sol alttaki "Windows ile başlat" kutusunu işaretleyin.
+Program o zaman bilgisayar açılınca sistem tepsisinde (saatin yanında) sessizce çalışır.
+Exe dosyasını başka bir klasöre taşırsanız kutuyu bir kez kaldırıp yeniden işaretleyin.
+
+
+KULLANIM
+--------
+Üstte bağlı monitörler kart olarak görünür; ayarlamak istediğiniz monitörü seçin.
+Sağ üstteki ⏻ düğmesi seçili monitörü kapatır / açar, ⟳ düğmesi monitörleri yeniden tarar.
+
+Monitör sayfaları
+- Görüntü: parlaklık, kontrast, ön ayar modu (oyun, film vb.), ses, keskinlik.
+  "Parlaklığı tüm monitörlere uygula" ile hepsini birlikte ayarlayabilirsiniz.
+- Renk: renk sıcaklığı ön ayarları ve kırmızı / yeşil / mavi kazancı.
+- Giriş kaynağı: HDMI / DisplayPort / USB-C arasında geçiş.
+  Dikkat: sinyal olmayan bir girişe geçerseniz o monitör kararır; buradan tekrar seçin veya monitörün
+  tuşunu kullanın.
+- Gelişmiş: monitörün DDC/CI ile açtığı tüm ayarlar. Bir kaydırıcıyı oynatıp monitörde neyin
+  değiştiğine bakın, yanına isim yazın (ör. "Overdrive"); isim kaydedilir.
+
+Monster Aryond A27 V2 kullanıcıları için monitörün kendi menüsüyle aynı düzende hazır sayfalar vardır.
+Eşleşmemiş ayarlar için sayfadaki "Hızlı eşleştirmeyi başlat" sihirbazını kullanın.
+
+Araçlar
+- Easy Arrange: pencereyi başlık çubuğundan sürüklerken Shift'e basılı tutun; ekran bölgeleri belirir,
+  pencereyi bıraktığınız bölgeye yerleşir. Her monitör için ayrı düzen seçilebilir.
+  Ctrl+Alt+← / → etkin pencereyi bölgeler arasında taşır.
+- Otomatik Mod: belirli bir program açılınca monitörün görüntü modunu değiştirir
+  (ör. oyun açılınca "Oyun" modu), program kapanınca eski moda döner.
+- Kısayol tuşları: tüm kısayolları buradan değiştirebilir veya kapatabilirsiniz.
+- Güç ve Zamanlayıcı:
+  * Monitör gücü: monitörleri tek tek veya hep birlikte kapatıp açın.
+  * Power Nap: bilgisayarı bir süre kullanmazsanız parlaklığı düşürür, dokununca geri getirir.
+    Video izlerken devreye girmez.
+  * Parlaklık zamanlayıcısı: gündüz ve gece için ayrı parlaklık; belirlenen saatlerde otomatik uygulanır.
+
+Varsayılan kısayollar
+  Ctrl+Alt+↑ / ↓      Tüm monitörlerin parlaklığını artır / azalt
+  Ctrl+Alt+K          Programı aç / gizle
+  Ctrl+Alt+← / →      Etkin pencereyi önceki / sonraki bölgeye taşı
+  Ctrl+Alt+End        Monitörleri kapat / aç
+
+Sistem tepsisi
+  Pencereyi kapatınca program tepside çalışmaya devam eder. Tepsi simgesine sağ tıklayarak
+  parlaklığı, monitör gücünü ve Easy Arrange'ı yönetebilirsiniz. Programdan tamamen çıkmak için
+  sağ tık > "Çıkış".
+
+
+MONİTÖRÜ KAPATMA HAKKINDA
+-------------------------
+Varsayılan yöntem "Görüntü sinyalini kes": kapatılan monitör Windows masaüstünden geçici olarak
+çıkarılır, sinyal gelmeyince kendi uykusuna geçer. Açınca eski yerine ve çözünürlüğüne geri eklenir.
+- O monitördeki pencereler kapalıyken diğer ekranlara taşınır.
+- Windows'ta ana ekran olan monitör tek başına kapatılamaz. "Tümünü kapat" ve Ctrl+Alt+End ana ekranı
+  Windows'un kendi komutuyla karartır; fareye veya klavyeye dokununca açılır.
+- Bu değişiklik Windows'a kalıcı kaydedilmez. Bir sorun olursa Win+P > "Genişlet" veya bilgisayarı
+  yeniden başlatmak tüm ekranları geri getirir. Program kapanırken de ekranları geri ekler.
+
+İsterseniz "Güç ve Zamanlayıcı" sayfasından "DDC/CI bekleme komutu" yöntemini seçebilirsiniz; masaüstü
+değişmez ama bazı monitörler bilgisayardan sinyal geldiğini görünce hemen geri açılır.
+
+
+AYARLAR VE TAŞIMA
+-----------------
+Tüm ayarlar şu dosyada tutulur:
+    %APPDATA%\MonitorControlCenter\settings.json
+Başka bir bilgisayara geçerken bu dosyayı aynı yere kopyalayarak ayarlarınızı taşıyabilirsiniz.
+Ayar dosyası bozulursa program otomatik olarak settings.json.bak yedeğinden açılır.
+Programı kaldırmak için exe dosyasını ve yukarıdaki klasörü silmeniz yeterlidir
+(önce "Windows ile başlat" kutusunu kaldırın).
+
+
+SORUN GİDERME
+-------------
+- Monitör listede yok: monitör menüsünde DDC/CI'yi açın, ⟳ düğmesine basın. Dock veya adaptör
+  kullanıyorsanız monitörü doğrudan bilgisayara bağlamayı deneyin.
+- "Cevap vermiyor" yazıyor: bazı ayarlar değişince monitör görüntüyü bir anlığına kesip yeniden bağlanır.
+  Program bunu algılayıp yeniden bağlanır; düzelmezse ⟳ düğmesine basın.
+- Bir ayar değişmiyor: her monitör DDC/CI ile her ayarı açmaz; o ayarı monitörün kendi tuşlarından yapın.
+- Kısayol çalışmıyor: başka bir program aynı tuşu kullanıyor olabilir; "Kısayol tuşları" sayfasında
+  uyarı görünür, başka bir tuş atayın.
+- Aynı anda başka bir monitör yazılımı (ör. üreticinin kendi programı) çalışıyorsa iki program birbirinin
+  ayarlarını ezebilir; birini kapatın.
+- Hata kaydı: %APPDATA%\MonitorControlCenter\hata.log
+
+
+KAYNAK KODDAN DERLEME
+---------------------
+.NET 9 SDK kurulu bir bilgisayarda depo klasöründe:
+    dotnet publish src -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o Cikti
+Oluşan "Cikti\MonitorControlCenter.exe" tek başına çalışır.
+
+
+LİSANS
+------
+MIT Lisansı. Ayrıntılar için LICENSE dosyasına bakın. Program olduğu gibi sunulur; monitör ayarlarını
+değiştirirken (özellikle giriş kaynağı ve fabrika ayarları) dikkatli olun.
