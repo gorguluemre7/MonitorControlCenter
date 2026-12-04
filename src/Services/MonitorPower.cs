@@ -23,6 +23,19 @@ public static class MonitorPower
 
     static readonly object L = new();
     static readonly HashSet<string> _off = new();
+    // Az önce açılan monitörler (Key -> süre sonu): uyanması gecikirse taramada bir kez daha uyandırılır
+    static readonly Dictionary<string, long> _waking = new();
+
+    /// <summary>Son 30 sn içinde bu programdan açılan monitörlerin kimlikleri (Key).</summary>
+    public static List<string> RecentlyWoken()
+    {
+        long now = Environment.TickCount64;
+        lock (L)
+        {
+            foreach (var k in _waking.Where(w => w.Value < now).Select(w => w.Key).ToList()) _waking.Remove(k);
+            return _waking.Keys.ToList();
+        }
+    }
 
     /// <summary>Bir monitörün güç durumu değişince tetiklenir (herhangi bir iş parçacığından).</summary>
     public static event Action? Changed;
@@ -39,7 +52,7 @@ public static class MonitorPower
     }
 
     /// <summary>Ana ekran sinyal kesme yöntemiyle kapatılamaz (Windows'ta her zaman bir ana ekran olmalı).</summary>
-    public static bool IsPrimary(DdcMonitor m) => DisplayDetach.IsPrimary(m.DeviceName);
+    public static bool IsPrimary(DdcMonitor m) => DisplayDetach.IsPrimary(m.PowerId);
 
     /// <summary>Monitörü kapatır. Başarısızsa kullanıcıya gösterilecek açıklamayı döndürür, başarılıysa null.</summary>
     public static string? TurnOff(DdcMonitor m)
@@ -57,7 +70,7 @@ public static class MonitorPower
 
         // Önce bekleme komutu: sinyal kesilince monitörün "Sinyal yok" yazısı göstermeden uyumasını sağlar (cevap vermese de sorun değil)
         m.SetNow(Code, Standby);
-        int r = DisplayDetach.Detach(m.DeviceName);
+        int r = DisplayDetach.Detach(m.PowerId);
         if (r != 0)
         {
             m.SetNow(Code, On);
@@ -99,24 +112,46 @@ public static class MonitorPower
     /// <summary>Monitörü açar. Başarısızsa açıklama, başarılıysa null.</summary>
     public static string? TurnOn(DdcMonitor m)
     {
-        if (DisplayDetach.IsDetached(m.DeviceName))
+        if (DisplayDetach.IsDetached(m.PowerId))
         {
-            int r = DisplayDetach.Attach(m.DeviceName);
-            if (r != 0) r = DisplayDetach.ExtendAll(); // yedek yol: Win+P > Genişlet ile aynı
+            int r = DisplayDetach.Attach(m.PowerId);
+            if (r != 0)
+            {
+                // Yedek yol (Win+P > Genişlet ile aynı): Windows bu monitör takımının kayıtlı düzenini kurar. Bu, kapalı tutulan
+                // diğer monitörlerin sinyalini de geri verir; onları hemen yeniden çıkar ki yanlış monitör açılmış olmasın.
+                var others = DisplayDetach.DetachedIds().Where(id => !string.Equals(id, m.PowerId, StringComparison.OrdinalIgnoreCase)).ToList();
+                r = DisplayDetach.ExtendAll();
+                if (r == 0 && others.Count > 0)
+                {
+                    System.Threading.Thread.Sleep(1500);
+                    foreach (var id in others) DisplayDetach.Detach(id);
+                }
+            }
             if (r != 0) return $"Windows ekranı geri ekleyemedi (hata {r}). Win+P'ye basıp \"Genişlet\"i seçerek açabilirsiniz.";
             Mark(m, false);
             SaveDetachedFlag();
+            // Sinyal geri gelince her monitör kendiliğinden uyanmaz: Dell gibileri kapatırken gönderilen bekleme komutunda (D6=04)
+            // kalır, DDC/CI taramasına da cevap vermediği için listeden düşer. Ekran geri eklenince yeni bağlantıyla "aç" komutu gönder.
+            lock (L) _waking[m.Key] = Environment.TickCount64 + 30000;
+            if (!DdcMonitor.WakeDisplay(m.Key, 8000))
+                return "Ekran Windows'a geri eklendi ama monitör uyanmadı.";
             return null;
         }
-        if (!m.SetNow(Code, On)) return "Monitöre ulaşılamadı.";
+        // Kapalı monitörün eski bağlantısı, \\.\DISPLAYn numarası başka monitöre kaydıysa yanlış monitöre gider: o zaman kimlikle bul
+        bool ok = HandleIsCurrent(m) ? m.SetNow(Code, On) : DdcMonitor.WakeDisplay(m.Key, 3000);
+        if (!ok) return "Monitöre ulaşılamadı.";
         Mark(m, false);
         return null;
     }
 
+    /// <summary>Monitörün ekran adı (\\.\DISPLAYn) hâlâ bu monitörü mü gösteriyor? (Değilse eski DDC bağlantısı başka monitöre gider.)</summary>
+    static bool HandleIsCurrent(DdcMonitor m) =>
+        string.Equals(DdcMonitor.DeviceKeyFor(m.DeviceName, 0), m.Key, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Kapalı işaretini kaldırır (monitör başka yoldan açıldıysa).</summary>
     public static void Forget(DdcMonitor m)
     {
-        DisplayDetach.Forget(m.DeviceName);
+        DisplayDetach.Forget(m.PowerId);
         Mark(m, false);
         SaveDetachedFlag();
     }
@@ -125,12 +160,17 @@ public static class MonitorPower
     /// Kapalı işaretli bir monitör gerçekten açık mı diye bakar (ör. Win+P ya da kendi tuşuyla açıldıysa).
     /// Sadece açık olduğu kesinse işareti kaldırır; cevap yoksa kapalı saymaya devam eder.
     /// </summary>
-    public static void Sync(DdcMonitor m, bool enumerated)
+    public static void Sync(DdcMonitor m)
     {
         if (!IsOff(m)) return;
-        // Sinyali kesilmiş ekran Windows listesinde görünüyorsa biri onu geri eklemiş demektir
-        if (enumerated && DisplayDetach.IsDetached(m.DeviceName)) { Forget(m); return; }
-        if (DisplayDetach.IsDetached(m.DeviceName)) return;
+        // Sinyali kesilmiş monitör yeniden masaüstündeyse biri onu geri eklemiş demektir (Win+P, Ekran ayarları).
+        // Ekran adına göre değil monitör kimliğine göre bakılır: ad başka monitöre geçmiş olabilir.
+        if (DisplayDetach.IsDetached(m.PowerId))
+        {
+            if (DisplayDetach.IsActive(m.PowerId)) Forget(m);
+            return;
+        }
+        if (!HandleIsCurrent(m)) return; // eski bağlantı başka monitörü okur
         var v = m.Get(Code);
         if (v != null && (v.Value.Current & 0xFF) == On) Mark(m, false);
     }
@@ -139,7 +179,7 @@ public static class MonitorPower
     public static void RestoreAll(IEnumerable<DdcMonitor> monitors)
     {
         foreach (var m in monitors.Where(IsOff).ToList())
-            if (DisplayDetach.IsDetached(m.DeviceName) && DisplayDetach.Attach(m.DeviceName) != 0) DisplayDetach.ExtendAll();
+            if (DisplayDetach.IsDetached(m.PowerId) && DisplayDetach.Attach(m.PowerId) != 0) DisplayDetach.ExtendAll();
         if (DisplayDetach.AnyDetached) DisplayDetach.ExtendAll();
         SaveDetachedFlag();
     }

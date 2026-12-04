@@ -229,7 +229,16 @@ public partial class MainWindow : Window
         var found = await Task.Run(() =>
         {
             var list = DdcMonitor.EnumerateAll();
-            foreach (var m in list) MonitorPower.Sync(m, enumerated: true); // kapalı işaretli olup başka yoldan açılmış mı?
+            // Az önce açılan monitör henüz uyanmadıysa DDC/CI'ye cevap vermez ve listeye girmez: bir kez daha uyandırıp tekrar tara
+            var missing = MonitorPower.RecentlyWoken().Where(k => !list.Any(f => f.Key == k)).ToList();
+            if (missing.Count > 0)
+            {
+                foreach (var k in missing) DdcMonitor.WakeDisplay(k, 4000);
+                System.Threading.Thread.Sleep(1000);
+                foreach (var extra in DdcMonitor.EnumerateAll())
+                    if (list.Any(f => f.Key == extra.Key)) extra.Dispose(); else list.Add(extra);
+            }
+            foreach (var m in list) MonitorPower.Sync(m); // kapalı işaretli olup başka yoldan açılmış mı?
             return list;
         });
         foreach (var g in ghosts)
@@ -238,7 +247,7 @@ public partial class MainWindow : Window
             else found.Add(g);
         }
         // Masaüstündeki sırasıyla (soldan sağa) göster
-        found = found.OrderBy(m => Hub.ScreenOf(m)?.Bounds.X ?? int.MaxValue).ToList();
+        found = found.OrderBy(m => MonitorPower.IsOff(m) ? int.MaxValue : Hub.ScreenOf(m)?.Bounds.X ?? int.MaxValue).ToList(); // kapalının ekran adı başka monitöre geçmiş olabilir
         _monitors = found;
         Hub.SetMonitors(found);
         RefreshButton.IsEnabled = true;
@@ -273,7 +282,7 @@ public partial class MainWindow : Window
         // Kapalı monitörden ayar okunamaz: sadece "kapalı" kartını göster (yeniden bağlanmaya çalışma)
         if (MonitorPower.IsOff(m))
         {
-            await Task.Run(() => MonitorPower.Sync(m, enumerated: Hub.ScreenOf(m) != null));
+            await Task.Run(() => MonitorPower.Sync(m));
             if (_current != m) return;
             if (MonitorPower.IsOff(m))
             {

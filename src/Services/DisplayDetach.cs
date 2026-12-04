@@ -59,6 +59,78 @@ namespace MonitorKontrol.Services
         [DllImport("user32.dll")] static extern int QueryDisplayConfig(uint flags, ref uint numPaths, [Out] PATH_INFO[] paths, ref uint numModes, [Out] MODE_INFO[] modes, IntPtr topology);
         [DllImport("user32.dll")] static extern int SetDisplayConfig(uint numPaths, PATH_INFO[] paths, uint numModes, MODE_INFO[] modes, uint flags);
         [DllImport("user32.dll")] static extern int DisplayConfigGetDeviceInfo(ref SOURCE_DEVICE_NAME req);
+        [DllImport("user32.dll", EntryPoint = "DisplayConfigGetDeviceInfo")] static extern int DisplayConfigGetTargetName(ref TARGET_DEVICE_NAME req);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplayDevices(string device, uint devNum, ref DISPLAY_DEVICE dd, uint flags);
+
+        // DISPLAYCONFIG_TARGET_DEVICE_NAME: monitörün aygıt yolu (model + bağlantı noktası, ör. \\?\DISPLAY#DELA199#...UID4353#{...})
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct TARGET_DEVICE_NAME
+        {
+            public uint type; public uint size; public LUID adapterId; public uint id;
+            public uint flags; public uint outputTechnology; public ushort edidManufactureId; public ushort edidProductCodeId; public uint connectorInstance;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string monitorFriendlyDeviceName;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string monitorDevicePath;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct DISPLAY_DEVICE
+        {
+            public int cb;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DeviceName;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceString;
+            public uint StateFlags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceID;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceKey;
+        }
+
+        /// <summary>
+        /// Monitörün kalıcı kimliği (aygıt yolu). Windows'un \\.\DISPLAYn numaraları kablo/yer değişince veya ekran çıkarılıp
+        /// eklenince başka monitöre kayabilir; bu yol ise monitörün modeline ve bağlandığı porta bağlıdır. Bulunamazsa "".
+        /// </summary>
+        public static string MonitorPathFor(string gdiDevice, uint index)
+        {
+            var dd = new DISPLAY_DEVICE { cb = Marshal.SizeOf(typeof(DISPLAY_DEVICE)) };
+            const uint EDD_GET_DEVICE_INTERFACE_NAME = 1;
+            if (EnumDisplayDevices(gdiDevice, index, ref dd, EDD_GET_DEVICE_INTERFACE_NAME) && !string.IsNullOrEmpty(dd.DeviceID)) return dd.DeviceID;
+            return "";
+        }
+
+        static bool IsMonitorPath(string id) { return id != null && id.StartsWith(@"\\?\", StringComparison.Ordinal); }
+
+        static string TargetPath(LUID adapter, uint targetId)
+        {
+            var req = new TARGET_DEVICE_NAME
+            {
+                type = 2, // DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME
+                size = (uint)Marshal.SizeOf(typeof(TARGET_DEVICE_NAME)),
+                adapterId = adapter,
+                id = targetId,
+            };
+            return DisplayConfigGetTargetName(ref req) == 0 ? (req.monitorDevicePath ?? "") : "";
+        }
+
+        /// <summary>Kimliğe (monitör aygıt yolu ya da yedek olarak \\.\DISPLAYn adı) uyan etkin yolun sırası, yoksa -1.</summary>
+        static int Find(PATH_INFO[] paths, string id)
+        {
+            if (string.IsNullOrEmpty(id)) return -1;
+            bool byPath = IsMonitorPath(id);
+            for (int i = 0; i < paths.Length; i++)
+            {
+                string n = byPath ? TargetPath(paths[i].targetInfo.adapterId, paths[i].targetInfo.id) : SourceName(paths[i]);
+                if (string.Equals(n, id, StringComparison.OrdinalIgnoreCase)) return i;
+            }
+            return -1;
+        }
+
+        /// <summary>Monitör şu an masaüstünde (etkin) mi?</summary>
+        public static bool IsActive(string id)
+        {
+            PATH_INFO[] paths; MODE_INFO[] modes;
+            return Query(out paths, out modes) && Find(paths, id) >= 0;
+        }
+
+        /// <summary>Çıkarılmış ekranların kimlikleri.</summary>
+        public static List<string> DetachedIds() { lock (L) return new List<string>(_saved.Keys); }
 
         /// <summary>Çıkarılan ekranın geri eklemek için gereken bilgileri.</summary>
         public sealed class Saved
@@ -71,12 +143,12 @@ namespace MonitorKontrol.Services
         static readonly object L = new object();
         static readonly Dictionary<string, Saved> _saved = new Dictionary<string, Saved>(StringComparer.OrdinalIgnoreCase);
 
-        public static bool IsDetached(string device) { lock (L) return _saved.ContainsKey(device); }
+        public static bool IsDetached(string id) { lock (L) return _saved.ContainsKey(id); }
 
         public static bool AnyDetached { get { lock (L) return _saved.Count > 0; } }
 
         /// <summary>Ekran başka yoldan (Win+P, Ekran ayarları) geri eklendiyse kayıtlı bilgiyi unut.</summary>
-        public static void Forget(string device) { lock (L) _saved.Remove(device); }
+        public static void Forget(string id) { lock (L) _saved.Remove(id); }
 
         static bool Query(out PATH_INFO[] paths, out MODE_INFO[] modes)
         {
@@ -111,27 +183,22 @@ namespace MonitorKontrol.Services
         }
 
         /// <summary>Ekran (ör. \\.\DISPLAY3) masaüstünün ana ekranı mı?</summary>
-        public static bool IsPrimary(string device)
+        public static bool IsPrimary(string id)
         {
             PATH_INFO[] paths; MODE_INFO[] modes;
             if (!Query(out paths, out modes)) return false;
-            foreach (var p in paths)
-            {
-                if (!string.Equals(SourceName(p), device, StringComparison.OrdinalIgnoreCase)) continue;
-                uint i = p.sourceInfo.modeInfoIdx;
-                return i < modes.Length && modes[i].infoType == MODE_SOURCE && modes[i].srcX == 0 && modes[i].srcY == 0;
-            }
-            return false;
+            int k = Find(paths, id);
+            if (k < 0) return false;
+            uint i = paths[k].sourceInfo.modeInfoIdx;
+            return i < modes.Length && modes[i].infoType == MODE_SOURCE && modes[i].srcX == 0 && modes[i].srcY == 0;
         }
 
         /// <summary>Ekranı masaüstünden çıkarır. Sonuç: 0 başarılı, aksi halde Windows hata kodu (-1: ekran bulunamadı, -2: son ekran).</summary>
-        public static int Detach(string device)
+        public static int Detach(string id)
         {
             PATH_INFO[] paths; MODE_INFO[] modes;
             if (!Query(out paths, out modes)) return -3;
-            int idx = -1;
-            for (int i = 0; i < paths.Length; i++)
-                if (string.Equals(SourceName(paths[i]), device, StringComparison.OrdinalIgnoreCase)) { idx = i; break; }
+            int idx = Find(paths, id);
             if (idx < 0) return -1;
             if (paths.Length < 2) return -2;
 
@@ -144,7 +211,7 @@ namespace MonitorKontrol.Services
             rest.RemoveAt(idx);
             int r = SetDisplayConfig((uint)rest.Count, rest.ToArray(), (uint)modes.Length, modes,
                 SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES);
-            if (r == 0) lock (L) _saved[device] = saved;
+            if (r == 0) lock (L) _saved[id] = saved;
             return r;
         }
 
@@ -161,11 +228,17 @@ namespace MonitorKontrol.Services
             return r;
         }
 
-        /// <summary>Çıkarılan ekranı eski konumu ve çözünürlüğüyle geri ekler. 0 başarılı.</summary>
-        public static int Attach(string device)
+        /// <summary>
+        /// Çıkarılan ekranı eski konumu ve çözünürlüğüyle geri ekler. 0 başarılı; -4: kayıtlı bağlantı noktasında artık başka
+        /// bir monitör var (kablolar değişmiş), yanlış monitörü açmamak için eklenmez.
+        /// </summary>
+        public static int Attach(string id)
         {
             Saved saved;
-            lock (L) if (!_saved.TryGetValue(device, out saved)) return -1;
+            lock (L) if (!_saved.TryGetValue(id, out saved)) return -1;
+            if (IsMonitorPath(id) &&
+                !string.Equals(TargetPath(saved.Path.targetInfo.adapterId, saved.Path.targetInfo.id), id, StringComparison.OrdinalIgnoreCase))
+                return -4;
             PATH_INFO[] paths; MODE_INFO[] modes;
             if (!Query(out paths, out modes)) return -3;
 
@@ -181,7 +254,7 @@ namespace MonitorKontrol.Services
             pathList.Add(path);
             int r = SetDisplayConfig((uint)pathList.Count, pathList.ToArray(), (uint)modeList.Count, modeList.ToArray(),
                 SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES);
-            if (r == 0) lock (L) _saved.Remove(device);
+            if (r == 0) lock (L) _saved.Remove(id);
             return r;
         }
     }

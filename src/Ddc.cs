@@ -172,9 +172,16 @@ public sealed class DdcMonitor : IDisposable
     /// <summary>Aynı modelden iki monitör olsa da benzersiz olan kimlik (Windows monitör aygıt kimliği).</summary>
     public string Key { get; }
 
-    DdcMonitor(IntPtr handle, string name, string pnpId, Dictionary<byte, List<byte>> caps, string deviceName, string key)
+    /// <summary>
+    /// Monitörün aygıt yolu (model + bağlantı noktası). Kapatma/açma bununla yapılır: \\.\DISPLAYn numarası kablo ya da yer
+    /// değişince başka monitöre kayabilir. Okunamadıysa ekran adı.
+    /// </summary>
+    public string PowerId { get; }
+
+    DdcMonitor(IntPtr handle, string name, string pnpId, Dictionary<byte, List<byte>> caps, string deviceName, string key, string monitorPath)
     {
         Handle = handle; Name = name; PnpId = pnpId; Capabilities = caps; DeviceName = deviceName; Key = key;
+        PowerId = string.IsNullOrEmpty(monitorPath) ? deviceName : monitorPath;
     }
 
     /// <summary>Ekranın benzersiz monitör kimliği, ör. MONITOR\MNR2700\{...}\0003</summary>
@@ -342,10 +349,52 @@ public sealed class DdcMonitor : IDisposable
                     continue;
                 }
 
-                result.Add(new DdcMonitor(handle, FriendlyName(pnp, caps, arr[i].szPhysicalMonitorDescription), pnp, parsed, mi.szDevice, DeviceKeyFor(mi.szDevice, i)));
+                result.Add(new DdcMonitor(handle, FriendlyName(pnp, caps, arr[i].szPhysicalMonitorDescription), pnp, parsed, mi.szDevice, DeviceKeyFor(mi.szDevice, i),
+                    Services.DisplayDetach.MonitorPathFor(mi.szDevice, i)));
             }
         }
         return result;
+    }
+
+    /// <summary>
+    /// Masaüstüne yeni geri eklenen ekrana (eski bağlantı geçersizken) yeni bir bağlantıyla güç-açık komutu (VCP D6 = 01) gönderir.
+    /// Monitör aygıt kimliğiyle bulunur (ekran adıyla değil: o başka monitöre kaymış olabilir).
+    /// Sonuç: monitör bulunamadıysa ya da açık olduğunu bildirmediyse false.
+    /// </summary>
+    public static bool WakeDisplay(string key, int timeoutMs)
+    {
+        const byte power = 0xD6;
+        long until = Environment.TickCount64 + timeoutMs;
+        bool found = false, unknown = false;
+        while (true)
+        {
+            var hMonitors = new List<IntPtr>();
+            Native.EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr h, IntPtr _, ref Native.RECT _, IntPtr _) => { hMonitors.Add(h); return true; }, IntPtr.Zero);
+            foreach (var hMon in hMonitors)
+            {
+                var mi = new Native.MONITORINFOEX { cbSize = Marshal.SizeOf<Native.MONITORINFOEX>() };
+                if (!Native.GetMonitorInfo(hMon, ref mi)) continue;
+                if (!Native.GetNumberOfPhysicalMonitorsFromHMONITOR(hMon, out var count) || count == 0) continue;
+                var arr = new Native.PHYSICAL_MONITOR[count];
+                if (!Native.GetPhysicalMonitorsFromHMONITOR(hMon, count, arr)) continue;
+                bool confirmed = false;
+                for (uint i = 0; i < count && !confirmed; i++)
+                {
+                    var h = arr[i].hPhysicalMonitor;
+                    if (!string.Equals(DeviceKeyFor(mi.szDevice, i), key, StringComparison.OrdinalIgnoreCase)) continue;
+                    found = true;
+                    Native.SetVCPFeature(h, power, 0x01);
+                    Thread.Sleep(150);
+                    if (Native.GetVCPFeatureAndVCPFeatureReply(h, power, IntPtr.Zero, out var cur, out _))
+                        confirmed = (cur & 0xFF) == 0x01;
+                    else unknown = true; // güç durumunu bildirmeyen monitör: komut gitti, açıldığını varsay
+                }
+                foreach (var p in arr) Native.DestroyPhysicalMonitor(p.hPhysicalMonitor);
+                if (confirmed) return true;
+            }
+            if (Environment.TickCount64 >= until) return found && unknown;
+            Thread.Sleep(500);
+        }
     }
 
     public static string PnpIdFor(string displayDevice, uint index)
