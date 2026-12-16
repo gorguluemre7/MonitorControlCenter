@@ -347,6 +347,8 @@ public partial class MainWindow : Window
             _displayChangeTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
             _displayChangeTimer.Tick += async (_, _) =>
             {
+                // Tarama sürüyorsa olayı yutma (liste eski kalır): zamanlayıcı çalışmaya devam eder, tarama bitince yeniden bakılır
+                if (_loadingMonitors || _reconnecting) return;
                 _displayChangeTimer!.Stop();
                 await ReconnectAsync("Ekran bağlantısı değişti, monitörlere yeniden bağlanılıyor...");
             };

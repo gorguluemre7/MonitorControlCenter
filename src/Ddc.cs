@@ -187,11 +187,8 @@ public sealed class DdcMonitor : IDisposable
     /// <summary>Ekranın benzersiz monitör kimliği, ör. MONITOR\MNR2700\{...}\0003</summary>
     public static string DeviceKeyFor(string displayDevice, uint index)
     {
-        var dd = new Native.DISPLAY_DEVICE { cb = Marshal.SizeOf<Native.DISPLAY_DEVICE>() };
-        if (Native.EnumDisplayDevices(displayDevice, index, ref dd, 0) ||
-            Native.EnumDisplayDevices(displayDevice, 0, ref dd, 0))
-            return dd.DeviceID;
-        return displayDevice;
+        string id = Services.DisplayDetach.MonitorIdFor(displayDevice, index);
+        return id != "" ? id : displayDevice;
     }
 
     /// <summary>PnP kimliğinden okunabilir ad (ör. MNR2700 -> Monster A27 V2).</summary>
@@ -399,15 +396,9 @@ public sealed class DdcMonitor : IDisposable
 
     public static string PnpIdFor(string displayDevice, uint index)
     {
-        var dd = new Native.DISPLAY_DEVICE { cb = Marshal.SizeOf<Native.DISPLAY_DEVICE>() };
-        if (Native.EnumDisplayDevices(displayDevice, index, ref dd, 0) ||
-            Native.EnumDisplayDevices(displayDevice, 0, ref dd, 0))
-        {
-            // "MONITOR\MNR2700\{...}\0001"
-            var parts = dd.DeviceID.Split('\\');
-            if (parts.Length > 1) return parts[1];
-        }
-        return "";
+        // "MONITOR\MNR2700\{...}\0001"
+        var parts = Services.DisplayDetach.MonitorIdFor(displayDevice, index).Split('\\');
+        return parts.Length > 1 ? parts[1] : "";
     }
 
     static string ReadCapabilities(IntPtr handle)

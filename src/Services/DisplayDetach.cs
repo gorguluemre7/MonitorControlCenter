@@ -89,10 +89,34 @@ namespace MonitorKontrol.Services
         /// </summary>
         public static string MonitorPathFor(string gdiDevice, uint index)
         {
-            var dd = new DISPLAY_DEVICE { cb = Marshal.SizeOf(typeof(DISPLAY_DEVICE)) };
             const uint EDD_GET_DEVICE_INTERFACE_NAME = 1;
-            if (EnumDisplayDevices(gdiDevice, index, ref dd, EDD_GET_DEVICE_INTERFACE_NAME) && !string.IsNullOrEmpty(dd.DeviceID)) return dd.DeviceID;
-            return "";
+            return ActiveMonitorId(gdiDevice, index, EDD_GET_DEVICE_INTERFACE_NAME);
+        }
+
+        /// <summary>Ekranın benzersiz monitör kimliği, ör. MONITOR\MNR2700\{...}\0003. Bulunamazsa "".</summary>
+        public static string MonitorIdFor(string gdiDevice, uint index) { return ActiveMonitorId(gdiDevice, index, 0); }
+
+        /// <summary>
+        /// Ekranda (\\.\DISPLAYn) gerçekten görüntü veren index'inci monitörün kimliği. Windows her ekranın altında, masaüstünden
+        /// çıkarılmış (kapatılmış) monitörleri de listeler, hem de çoğu zaman en başta. Onlar atlanmazsa açık monitörler kapalı
+        /// olanın adını ve durumunu alır.
+        /// </summary>
+        static string ActiveMonitorId(string gdiDevice, uint index, uint flags)
+        {
+            const uint DISPLAY_DEVICE_ACTIVE = 1;
+            uint active = 0;
+            for (uint n = 0; ; n++)
+            {
+                var dd = new DISPLAY_DEVICE { cb = Marshal.SizeOf(typeof(DISPLAY_DEVICE)) };
+                if (!EnumDisplayDevices(gdiDevice, n, ref dd, 0)) return "";
+                if ((dd.StateFlags & DISPLAY_DEVICE_ACTIVE) == 0 || active++ != index) continue;
+                if (flags != 0)
+                {
+                    dd = new DISPLAY_DEVICE { cb = Marshal.SizeOf(typeof(DISPLAY_DEVICE)) };
+                    if (!EnumDisplayDevices(gdiDevice, n, ref dd, flags)) return "";
+                }
+                return dd.DeviceID ?? "";
+            }
         }
 
         static bool IsMonitorPath(string id) { return id != null && id.StartsWith(@"\\?\", StringComparison.Ordinal); }
