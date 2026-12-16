@@ -76,6 +76,7 @@ public partial class MainWindow : Window
 
         BuildNav();
         _ = LoadMonitorsAsync();
+        StartPowerPolling();
         SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.BeginInvoke(OnDisplaySettingsChanged);
     }
 
@@ -243,7 +244,8 @@ public partial class MainWindow : Window
         });
         foreach (var g in ghosts)
         {
-            if (found.Any(f => f.Key == g.Key)) g.Dispose();
+            // Beklemedeki monitör taramaya cevap vermeyebilir: hâlâ bağlıysa listede tut, kablosu çekildiyse bırak
+            if (found.Any(f => f.Key == g.Key) || !MonitorPower.IsTurnedOff(g) && !DisplayDetach.IsActive(g.PowerId)) g.Dispose();
             else found.Add(g);
         }
         // Masaüstündeki sırasıyla (soldan sağa) göster

@@ -57,6 +57,36 @@ public partial class MainWindow
         if (_page == "power") ShowPage();
     }
 
+    bool _powerPolling;
+
+    /// <summary>
+    /// Monitörlerin gerçek güç durumunu arada bir okur ki kendi tuşuyla kapatılan/açılan monitör de doğru görünsün.
+    /// Pencere gizliyken sadece beklemede görünen monitör varsa çalışır.
+    /// </summary>
+    void StartPowerPolling()
+    {
+        var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        t.Tick += async (_, _) =>
+        {
+            if (_powerPolling || _loadingMonitors || _reconnecting || _loadingValues || _exiting) return;
+            if (!IsVisible && !MonitorPower.AnyStandby) return;
+            if (OwnedWindows.Count > 0) return; // öğretme sihirbazı monitörü okuyor
+            _powerPolling = true;
+            try
+            {
+                var cur = _current;
+                bool wasOff = cur != null && MonitorPower.IsOff(cur);
+                var list = _monitors.ToList();
+                await Task.Run(() => { foreach (var m in list) MonitorPower.Sync(m); });
+                if (cur == null || _current != cur || _loadingMonitors || _loadingValues || MonitorPower.IsOff(cur) == wasOff) return;
+                if (wasOff) MonitorList_SelectionChanged(this, null!); // açıldı: ayarları yeniden oku
+                else { _values = new(); ShowPage(); SetStatus($"{cur.Name} kapalı"); }
+            }
+            finally { _powerPolling = false; }
+        };
+        t.Start();
+    }
+
     async void Power_Click(object sender, RoutedEventArgs e)
     {
         if (_current != null) await SetPowerAsync(_current, on: MonitorPower.IsOff(_current));
@@ -176,7 +206,7 @@ public partial class MainWindow
     /// <summary>Seçili monitör kapalıyken ayar sayfalarının yerine gösterilen kart.</summary>
     UIElement BuildOffCard(DdcMonitor m)
     {
-        var card = Ui.Card($"{m.Name} kapalı", "Monitör bu programdan kapatıldı. Kapalıyken ayarları okunamaz; açınca ayarlar yeniden yüklenir.");
+        var card = Ui.Card($"{m.Name} kapalı", "Monitör kapalı ya da bekleme modunda. Kapalıyken ayarları okunamaz; açınca ayarlar yeniden yüklenir.");
         var row = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
         var on = new Button { Content = PowerContent("Monitörü aç"), Padding = new Thickness(16, 8, 16, 8), Margin = new Thickness(0, 0, 8, 8) };
         on.Click += async (_, _) => await SetPowerAsync(m, on: true);

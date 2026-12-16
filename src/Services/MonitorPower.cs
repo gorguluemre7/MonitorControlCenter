@@ -23,6 +23,8 @@ public static class MonitorPower
 
     static readonly object L = new();
     static readonly HashSet<string> _off = new();
+    // Bu programdan kapatılmadığı halde bekleme/kapalı olduğunu bildiren monitörler (kendi tuşu, uykuda kalma)
+    static readonly HashSet<string> _standby = new();
     // Az önce açılan monitörler (Key -> süre sonu): uyanması gecikirse taramada bir kez daha uyandırılır
     static readonly Dictionary<string, long> _waking = new();
 
@@ -42,14 +44,29 @@ public static class MonitorPower
 
     public static bool UseSignalMethod => AppSettings.Current.Power.PowerOffMethod != MethodDdc;
 
-    public static bool IsOff(DdcMonitor m) { lock (L) return _off.Contains(m.Key); }
+    /// <summary>Monitör kapalı mı? (Bu programdan kapatıldı ya da kendisi beklemede olduğunu bildiriyor.)</summary>
+    public static bool IsOff(DdcMonitor m) { lock (L) return _off.Contains(m.Key) || _standby.Contains(m.Key); }
+
+    /// <summary>
+    /// Monitör bu programdan mı kapatıldı? Servisler buna bakar: Windows ekranları uyutunca monitörler de "beklemede" der,
+    /// o sırada atlanırlarsa Power Nap parlaklığı geri yükleyemez.
+    /// </summary>
+    public static bool IsTurnedOff(DdcMonitor m) { lock (L) return _off.Contains(m.Key); }
+
+    public static bool AnyStandby { get { lock (L) return _standby.Count > 0; } }
 
     static void Mark(DdcMonitor m, bool off)
     {
         bool changed;
-        lock (L) changed = off ? _off.Add(m.Key) : _off.Remove(m.Key);
+        lock (L)
+        {
+            bool standby = _standby.Remove(m.Key);
+            changed = off ? _off.Add(m.Key) : _off.Remove(m.Key) | standby;
+        }
         if (changed) Changed?.Invoke();
     }
+
+    static void MarkWaking(DdcMonitor m) { lock (L) _waking[m.Key] = Environment.TickCount64 + 30000; }
 
     /// <summary>Ana ekran sinyal kesme yöntemiyle kapatılamaz (Windows'ta her zaman bir ana ekran olmalı).</summary>
     public static bool IsPrimary(DdcMonitor m) => DisplayDetach.IsPrimary(m.PowerId);
@@ -128,11 +145,11 @@ public static class MonitorPower
                 }
             }
             if (r != 0) return $"Windows ekranı geri ekleyemedi (hata {r}). Win+P'ye basıp \"Genişlet\"i seçerek açabilirsiniz.";
+            MarkWaking(m);
             Mark(m, false);
             SaveDetachedFlag();
             // Sinyal geri gelince her monitör kendiliğinden uyanmaz: Dell gibileri kapatırken gönderilen bekleme komutunda (D6=04)
             // kalır, DDC/CI taramasına da cevap vermediği için listeden düşer. Ekran geri eklenince yeni bağlantıyla "aç" komutu gönder.
-            lock (L) _waking[m.Key] = Environment.TickCount64 + 30000;
             if (!DdcMonitor.WakeDisplay(m.Key, 8000))
                 return "Ekran Windows'a geri eklendi ama monitör uyanmadı.";
             return null;
@@ -140,6 +157,7 @@ public static class MonitorPower
         // Kapalı monitörün eski bağlantısı, \\.\DISPLAYn numarası başka monitöre kaydıysa yanlış monitöre gider: o zaman kimlikle bul
         bool ok = HandleIsCurrent(m) ? m.SetNow(Code, On) : DdcMonitor.WakeDisplay(m.Key, 3000);
         if (!ok) return "Monitöre ulaşılamadı.";
+        MarkWaking(m);
         Mark(m, false);
         return null;
     }
@@ -157,12 +175,11 @@ public static class MonitorPower
     }
 
     /// <summary>
-    /// Kapalı işaretli bir monitör gerçekten açık mı diye bakar (ör. Win+P ya da kendi tuşuyla açıldıysa).
-    /// Sadece açık olduğu kesinse işareti kaldırır; cevap yoksa kapalı saymaya devam eder.
+    /// Monitörün bildirdiği gerçek güç durumuna bakar: Win+P ya da kendi tuşuyla açıldıysa kapalı işaretini kaldırır,
+    /// başka yoldan kapandıysa ya da uykuda kaldıysa kapalı gösterir. Cevap yoksa bilinen durum değişmez.
     /// </summary>
     public static void Sync(DdcMonitor m)
     {
-        if (!IsOff(m)) return;
         // Sinyali kesilmiş monitör yeniden masaüstündeyse biri onu geri eklemiş demektir (Win+P, Ekran ayarları).
         // Ekran adına göre değil monitör kimliğine göre bakılır: ad başka monitöre geçmiş olabilir.
         if (DisplayDetach.IsDetached(m.PowerId))
@@ -172,16 +189,26 @@ public static class MonitorPower
         }
         if (!HandleIsCurrent(m)) return; // eski bağlantı başka monitörü okur
         var v = m.Get(Code);
-        if (v != null && (v.Value.Current & 0xFF) == On) Mark(m, false);
+        if (v == null) return;
+        uint state = v.Value.Current & 0xFF;
+        if (state == On) { Mark(m, false); return; }
+        if (state is < 2 or > 5) return; // 02-05: bekleme, askıda, kapalı; diğerleri anlamsız cevap
+        if (RecentlyWoken().Contains(m.Key)) return; // henüz uyanıyor
+        bool changed;
+        lock (L) changed = !_off.Contains(m.Key) && _standby.Add(m.Key);
+        if (changed) Changed?.Invoke();
     }
 
     /// <summary>Program kapanırken: sinyali kesilmiş ekranları geri ekler ki masaüstü eksik kalmasın.</summary>
     public static void RestoreAll(IEnumerable<DdcMonitor> monitors)
     {
-        foreach (var m in monitors.Where(IsOff).ToList())
+        var detached = monitors.Where(m => DisplayDetach.IsDetached(m.PowerId)).ToList();
+        foreach (var m in detached)
             if (DisplayDetach.IsDetached(m.PowerId) && DisplayDetach.Attach(m.PowerId) != 0) DisplayDetach.ExtendAll();
         if (DisplayDetach.AnyDetached) DisplayDetach.ExtendAll();
         SaveDetachedFlag();
+        // Dell gibileri sinyal gelince kendiliğinden uyanmaz: uyandırmadan çıkılırsa karanlık kalır
+        foreach (var m in detached) DdcMonitor.WakeDisplay(m.Key, 5000);
     }
 
     /// <summary>Windows'un kendi "ekranı kapat" komutu: tüm ekranlar kararır, fare veya klavyeyle uyanır.</summary>

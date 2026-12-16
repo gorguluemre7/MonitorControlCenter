@@ -21,7 +21,7 @@ public static class Hub
     }
 
     /// <summary>Açık monitörler (kapatılanlar hariç: servisler onlara komut gönderip uyandırmasın).</summary>
-    public static DdcMonitor[] Snapshot() { lock (L) return _monitors.Where(m => !Services.MonitorPower.IsOff(m)).ToArray(); }
+    public static DdcMonitor[] Snapshot() { lock (L) return _monitors.Where(m => !Services.MonitorPower.IsTurnedOff(m)).ToArray(); }
 
     public static void NoteBrightness(DdcMonitor m, uint cur, uint max)
     {
@@ -45,7 +45,7 @@ public static class Hub
     /// <summary>Parlaklığı yüzde olarak ayarlar, uygulanan yüzdeyi döndürür (-1: başarısız).</summary>
     public static int SetBrightnessPct(DdcMonitor m, double pct)
     {
-        if (Services.MonitorPower.IsOff(m)) return -1;
+        if (Services.MonitorPower.IsTurnedOff(m)) return -1;
         var b = GetBrightness(m);
         if (b is not { Max: > 0 } v) return -1;
         uint val = (uint)Math.Round(Math.Clamp(pct, 0, 100) * v.Max / 100.0);
